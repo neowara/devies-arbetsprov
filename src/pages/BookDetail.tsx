@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { booksApi, usersApi } from '../services/api';
 import { useAuthStore } from '../store/authStore';
+import { useRatingsStore } from '../store/ratingsStore';
 import type { Book, ShelfStatus } from '../types';
 
 export default function BookDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { isAuthenticated, userId, user, refreshUser } = useAuthStore();
+  const { getRating, setRating: saveRating } = useRatingsStore();
 
   const [book, setBook] = useState<Book | null>(null);
   const [loading, setLoading] = useState(true);
@@ -20,18 +22,35 @@ export default function BookDetail() {
     if (id) {
       fetchBook();
     }
+    if (isAuthenticated && userId) {
+      refreshUser();
+    }
   }, [id]);
 
   useEffect(() => {
-    if (book && user) {
-      const userRating = book.userRating;
-      if (userRating !== undefined) {
-        setRating(userRating);
-      }
+    if (book && id) {
+      // Check for rating from API first
+      const apiRating = book.userRating;
+      // Then check local storage
+      const localRating = getRating(id);
 
+      if (apiRating !== undefined && apiRating > 0) {
+        setRating(apiRating);
+      } else if (localRating !== undefined && localRating > 0) {
+        setRating(localRating);
+      } else {
+        setRating(0);
+      }
+    }
+  }, [book, id]);
+
+  useEffect(() => {
+    if (book && user) {
       const shelfItem = user.shelf.find((item) => item.bookId === book.id);
       if (shelfItem) {
         setShelfStatus(shelfItem.status);
+      } else {
+        setShelfStatus('');
       }
     }
   }, [book, user]);
@@ -64,6 +83,8 @@ export default function BookDetail() {
       });
       setBook(updatedBook);
       setRating(newRating);
+      // Save to local storage as backup
+      saveRating(book.id, newRating);
     } catch (err: any) {
       alert('Failed to rate book. Please try again.');
       console.error(err);
@@ -79,21 +100,30 @@ export default function BookDetail() {
     }
 
     setIsSubmitting(true);
-    try {
-      const shelfItem = user?.shelf.find((item) => item.bookId === book.id);
+    const payload = { bookId: book.id, status };
 
-      if (shelfItem) {
-        await usersApi.updateShelf(userId, { bookId: book.id, status });
-      } else {
-        await usersApi.addToShelf(userId, { bookId: book.id, status });
+    try {
+      // Try POST first (add to shelf), if it fails try PUT (update)
+      try {
+        await usersApi.addToShelf(userId, payload);
+      } catch (addError: any) {
+        // If POST fails, the book might already exist on shelf, try PUT
+        if (addError.response?.status === 400 || addError.response?.status === 409) {
+          await usersApi.updateShelf(userId, payload);
+        } else {
+          throw addError;
+        }
       }
 
       setShelfStatus(status);
       await refreshUser();
       await fetchBook();
     } catch (err: any) {
-      alert('Failed to update shelf. Please try again.');
-      console.error(err);
+      const errorMsg = Array.isArray(err.response?.data?.message)
+        ? err.response.data.message.join(', ')
+        : err.response?.data?.message || err.message;
+      alert(`Failed to update shelf: ${errorMsg}`);
+      console.error('Shelf update error:', err);
     } finally {
       setIsSubmitting(false);
     }
@@ -181,18 +211,18 @@ export default function BookDetail() {
                 <h3>Add to Shelf:</h3>
                 <div style={{ display: 'flex', gap: '10px', marginTop: '10px', flexWrap: 'wrap' }}>
                   <button
-                    onClick={() => handleShelfStatus('read')}
+                    onClick={() => handleShelfStatus('haveRead')}
                     disabled={isSubmitting}
                     style={{
                       padding: '10px 15px',
-                      backgroundColor: shelfStatus === 'read' ? '#28a745' : '#6c757d',
+                      backgroundColor: shelfStatus === 'haveRead' ? '#28a745' : '#6c757d',
                       color: 'white',
                       border: 'none',
                       borderRadius: '4px',
                       cursor: isSubmitting ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    {shelfStatus === 'read' ? '✓ ' : ''}Read
+                    {shelfStatus === 'haveRead' ? '✓ ' : ''}Read
                   </button>
                   <button
                     onClick={() => handleShelfStatus('currentlyReading')}
