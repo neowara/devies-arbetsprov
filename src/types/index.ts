@@ -15,7 +15,7 @@ export interface AuthResponse {
 }
 
 // User types
-export type ShelfStatus = 'read' | 'currentlyReading' | 'wantToRead';
+export type ShelfStatus = 'haveRead' | 'currentlyReading' | 'wantToRead';
 
 export interface ShelfItem {
   bookId: string;
